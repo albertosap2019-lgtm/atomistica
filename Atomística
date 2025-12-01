@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jogo Atomística de A.L.B — Jogo HTML5</title>
+  <style>
+    :root{--bg:#0b0f1a;--nuc:#ffd166;--electron:#4fc3f7;--bad:#ff6b6b;--accent:#9b5de5}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#eee;background:linear-gradient(180deg,#020316 0%,#071033 100%)}
+    #game{display:flex;align-items:center;justify-content:center;height:100vh}
+    canvas{background:transparent;border-radius:12px;box-shadow:0 10px 30px rgba(2,6,23,.7)}
+    .ui {position:fixed;left:18px;top:18px;z-index:10}
+    .ui button{background:var(--accent);border:none;color:white;padding:8px 12px;border-radius:8px;margin-right:8px;font-weight:600}
+    .hud{position:fixed;right:18px;top:18px;background:rgba(255,255,255,.03);padding:10px 12px;border-radius:8px;font-weight:600}
+    .small{font-size:12px;color:#cfd8dc;font-weight:500}
+    footer{position:fixed;left:50%;transform:translateX(-50%);bottom:8px;color:#9aa5b1;font-size:12px}
+    @media (max-width:600px){canvas{width:94vw;height:60vh}}
+  </style>
+</head>
+<body>
+  <div class="ui">
+    <button id="start">Iniciar</button>
+    <button id="restart" style="display:none">Reiniciar</button>
+    <span class="small">Controles: ← → ou tocar</span>
+  </div>
+  <div class="hud">
+    <div>Pontos: <span id="score">0</span></div>
+    <div>Elétrons: <span id="elec">0</span></div>
+    <div>Erros: <span id="miss">0</span></div>
+  </div>
+  <div id="game">
+    <canvas id="c" width="900" height="600"></canvas>
+  </div>
+  <footer>Atomística — Colete elétrons, evite fótons vermelhos. Feito em HTML5.</footer>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = canvas.width, H = canvas.height;
+  const scoreEl = document.getElementById('score');
+  const elecEl = document.getElementById('elec');
+  const missEl = document.getElementById('miss');
+  const startBtn = document.getElementById('start');
+  const restartBtn = document.getElementById('restart');
+
+  // Game state
+  let running = false; let score = 0; let electronsCaught = 0; let misses = 0;
+  let particles = [];
+  let lastSpawn = 0; let spawnInterval = 900; // ms
+  let keys = {left:false,right:false};
+
+  // Atom (player)
+  const atom = {
+    x: W/2, y: H-110, r: 36, speed: 6
+  };
+
+  function resize(){
+    // keep internal resolution fixed; canvas CSS handles scaling
+    W = canvas.width; H = canvas.height;
+  }
+  window.addEventListener('resize', resize);
+
+  // Entities: electrons (good), photons (bad)
+  function spawn(){
+    const t = Math.random() < Math.min(0.3 + score/200,0.6) ? 'bad' : 'electron';
+    const x = 60 + Math.random()*(W-120);
+    const size = t==='electron' ? 10 + Math.random()*6 : 14 + Math.random()*8;
+    const speed = (t==='electron'? 1.2:1.6) + Math.random()*1.2 + score/300;
+    particles.push({x,y: -20, vx: (Math.random()-0.5)*0.6, vy: speed, type:t, r:size/2});
+  }
+
+  function drawAtom(){
+    // nucleus
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(255,209,102,1)';
+    ctx.arc(atom.x, atom.y, atom.r, 0, Math.PI*2);
+    ctx.fill();
+    // shells (visualize electrons caught)
+    for(let i=1;i<=Math.min(6, Math.floor(electronsCaught/2)); i++){
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(155,93,229,${0.18+i*0.06})`;
+      ctx.lineWidth = 2;
+      ctx.arc(atom.x, atom.y, atom.r + 10*i, 0, Math.PI*2);
+      ctx.stroke();
+    }
+    // small core shine
+    ctx.beginPath();ctx.fillStyle='rgba(255,255,255,0.2)';ctx.arc(atom.x-10,atom.y-10,8,0,Math.PI*2);ctx.fill();
+  }
+
+  function drawParticle(p){
+    ctx.beginPath();
+    if(p.type==='electron'){
+      // glowing electron
+      const g = ctx.createRadialGradient(p.x,p.y,1,p.x,p.y,p.r*5);
+      g.addColorStop(0,'rgba(95,198,247,0.95)');g.addColorStop(1,'rgba(95,198,247,0.02)');
+      ctx.fillStyle = g; ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle='rgba(80,180,220,0.6)';ctx.lineWidth=1;ctx.stroke();
+    } else {
+      // bad photon
+      ctx.fillStyle='rgba(255,107,107,0.95)';ctx.beginPath();ctx.moveTo(p.x,p.y-p.r);ctx.lineTo(p.x+p.r,p.y+p.r);ctx.lineTo(p.x-p.r,p.y+p.r);ctx.closePath();ctx.fill();
+      ctx.strokeStyle='rgba(180,50,50,0.6)';ctx.lineWidth=1;ctx.stroke();
+    }
+  }
+
+  function update(dt){
+    // player movement
+    if(keys.left) atom.x -= atom.speed*dt/16;
+    if(keys.right) atom.x += atom.speed*dt/16;
+    // pointer movement handled separately
+    atom.x = Math.max(40, Math.min(W-40, atom.x));
+
+    // spawn
+    lastSpawn += dt;
+    if(lastSpawn > spawnInterval){ spawn(); lastSpawn = 0; spawnInterval = 700 + Math.random()*600 - Math.min(score*3,400); }
+
+    // update particles
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.x += p.vx*dt/16*60;
+      p.y += p.vy*dt/16*60;
+      // collision with atom (catch)
+      const dx = p.x - atom.x, dy = p.y - atom.y;
+      if(Math.hypot(dx,dy) < p.r + atom.r){
+        if(p.type==='electron'){
+          score += 10; electronsCaught += 1; scoreEl.textContent = score; elecEl.textContent = electronsCaught;
+        } else {
+          score = Math.max(0, score-15); misses += 1; missEl.textContent = misses; // penalty
+        }
+        particles.splice(i,1);
+        continue;
+      }
+      // missed (fell below)
+      if(p.y > H + 40){
+        if(p.type==='electron'){ misses += 1; missEl.textContent = misses; }
+        particles.splice(i,1);
+      }
+    }
+
+    // lose condition
+    if(misses >= 5){ running = false; restartBtn.style.display='inline-block'; startBtn.style.display='none'; }
+  }
+
+  let lastTime = performance.now();
+  function loop(now){
+    const dt = Math.min(60, now - lastTime); lastTime = now;
+    if(running){ update(dt); }
+    // render
+    ctx.clearRect(0,0,W,H);
+    // background nebula
+    const bgGrad = ctx.createLinearGradient(0,0,0,H);
+    bgGrad.addColorStop(0,'rgba(4,10,30,0.8)'); bgGrad.addColorStop(1,'rgba(7,16,35,0.85)');
+    ctx.fillStyle = bgGrad; ctx.fillRect(0,0,W,H);
+
+    // draw a faint grid of orbits
+    for(let i=1;i<=6;i++){
+      ctx.beginPath(); ctx.strokeStyle = `rgba(255,255,255,${0.02+i*0.01})`; ctx.lineWidth=1; ctx.arc(atom.x,atom.y,atom.r + 10*i,0,Math.PI*2); ctx.stroke();
+    }
+
+    drawAtom();
+    for(const p of particles) drawParticle(p);
+
+    // HUD hints
+    if(!running){ ctx.fillStyle='rgba(255,255,255,0.04)'; ctx.fillRect(W/2-260,H/2-70,520,140); ctx.fillStyle='#fff'; ctx.font='28px Inter,Arial'; ctx.textAlign='center'; ctx.fillText(misses>=5? 'Fim de jogo' : 'Atomística', W/2, H/2-10); ctx.font='16px Inter,Arial'; ctx.fillText(misses>=5? 'Toque Reiniciar para jogar de novo' : 'Toque Iniciar para começar', W/2, H/2 + 20); }
+
+    requestAnimationFrame(loop);
+  }
+
+  // controls
+  window.addEventListener('keydown', e => { if(e.key==='ArrowLeft') keys.left = true; if(e.key==='ArrowRight') keys.right = true; });
+  window.addEventListener('keyup', e => { if(e.key==='ArrowLeft') keys.left = false; if(e.key==='ArrowRight') keys.right = false; });
+
+  // touch / mouse
+  let touching=false;
+  canvas.addEventListener('pointerdown', e => { touching=true; moveToPointer(e); });
+  canvas.addEventListener('pointermove', e => { if(touching) moveToPointer(e); });
+  canvas.addEventListener('pointerup', e => { touching=false; });
+  function moveToPointer(e){
+    const rect = canvas.getBoundingClientRect();
+    const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+    atom.x = Math.max(40, Math.min(W-40, px));
+  }
+
+  startBtn.addEventListener('click', ()=>{ running = true; startBtn.style.display='none'; restartBtn.style.display='none'; lastSpawn=0; score=0; electronsCaught=0; misses=0; particles=[]; scoreEl.textContent='0'; elecEl.textContent='0'; missEl.textContent='0'; requestAnimationFrame(loop); });
+  restartBtn.addEventListener('click', ()=>{ running=true; restartBtn.style.display='none'; lastSpawn=0; score=0; electronsCaught=0; misses=0; particles=[]; scoreEl.textContent='0'; elecEl.textContent='0'; missEl.textContent='0'; });
+
+  // initialize
+  resize(); ctx.imageSmoothingEnabled = true; ctx.font='14px Inter,Arial'; ctx.textAlign='left';
+  // draw initial frame
+  requestAnimationFrame(loop);
+
+  // small polish: allow space to restart
+  window.addEventListener('keydown', e => { if(e.key===' ' && !running){ restartBtn.click(); } });
+})();
+</script>
+</body>
+</html>
